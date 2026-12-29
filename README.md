@@ -112,3 +112,7 @@ pytest
 ```
 
 The tests are free and need no API key.
+
+## How it was made
+
+I built this with the help of AI coding assistants.
