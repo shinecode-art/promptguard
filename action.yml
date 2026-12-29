@@ -1,0 +1,25 @@
+name: PromptGuard
+description: Shows what a prompt change improved, what it broke and what it costs. Uses recorded replies, so it is free.
+inputs:
+  suite:
+    description: Folder with suite.yaml
+    required: true
+  base-ref:
+    description: Version to compare with
+    default: origin/${{ github.base_ref || github.event.repository.default_branch }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.14"
+    - shell: bash
+      # Inputs go through the environment, so their text can never run as a command.
+      env:
+        SUITE: ${{ inputs.suite }}
+        BASE_REF: ${{ inputs.base-ref }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        python -m venv "$RUNNER_TEMP/promptguard"
+        "$RUNNER_TEMP/promptguard/bin/pip" install --quiet "$ACTION_PATH"
+        "$RUNNER_TEMP/promptguard/bin/promptguard" compare --base-ref="$BASE_REF" --output "$GITHUB_STEP_SUMMARY" -- "$SUITE"

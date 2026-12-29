@@ -1,0 +1,30 @@
+prompt: prompt.md
+model: claude-opus-5-6
+effort: low
+max_tokens: 1000
+
+cases:
+  - id: charged-twice
+    input: I was charged twice for order 1042. Please return one payment.
+    checks:
+      - json_has: { category: refund, urgent: true }
+
+  - id: malay-late-parcel
+    input: Salam, parcel saya dah dua minggu tak sampai. Boleh tolong semak?
+    checks:
+      - json_has: { category: delivery, urgent: true }
+
+  - id: size-question
+    input: Does the batik tote bag fit a 14-inch laptop?
+    checks:
+      - json_has: { category: product, urgent: false }
+
+  - id: thank-you
+    input: Just wanted to say the kaya was delicious. Thank you!
+    checks:
+      - json_has: { category: other, urgent: false }
+
+  - id: change-address
+    input: I moved house. Can you send order 1077 to my new address? No rush, it's a pre-order for next month.
+    checks:
+      - json_has: { category: delivery, urgent: false }
