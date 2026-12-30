@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -42,6 +43,10 @@ def record(folder: Path, *texts: str, case=0, stop="end_turn", model="claude-opu
         ({"json_has": {"a": True}}, '{"a": true}', "not json"),
         ({"json_has": {"a": None}}, '{"a": null}', "{}"),
         ({"json_has": {"a": 1}}, '{"a": 1}', "[1]"),
+        ({"json_has": {"a": {"b": 1}}}, '{"a": {"b": 1}}', '{"a": {"b": true}}'),
+        ({"json_has": {"a": [1, 2]}}, '{"a": [1, 2]}', '{"a": [true, 2]}'),
+        ({"json_has": {"a": [1]}}, '{"a": [1]}', '{"a": [1, 2]}'),
+        ({"json_has": {"a": {"b": 1}}}, '{"a": {"b": 1}}', '{"a": {"b": 1, "c": 2}}'),
     ],
 )
 def test_checks(check, good, bad):
@@ -69,6 +74,9 @@ def test_bad_checks_are_explained(check):
         "prompt: prompt.md\nmodel: m\nsamples: 0\ncases: [{id: a, input: b, checks: [{contains: c}]}]",
         "prompt: prompt.md\nmodel: m\ncases: [{id: a, input: b, checks: []}]",
         "prompt: prompt.md\nmodel: m\ncases: [{id: 'a|b', input: b, checks: [{contains: c}]}]",
+        "prompt: prompt.md\nmodel: m\ncases: [just text]",
+        "prompt: prompt.md\nmodel: m\ncases: [{id: a, checks: [{contains: c}]}]",
+        "prompt: prompt.md\nmodel: m\ncases: [{id: a, input: b, checks: [{json_has: {due: 2026-01-01}}]}]",
         "prompt: prompt.md\nmodel: m\n"
         "cases: [{id: a, input: b, checks: [{contains: c}]}, {id: a, input: b, checks: [{contains: c}]}]",
     ],
@@ -78,7 +86,9 @@ def test_bad_suites_exit_with_2(tmp_path, capsys, text):
     folder = write_suite(tmp_path / "suite")
     (folder / "suite.yaml").write_text(text)
     assert main(["run", str(folder)]) == 2
-    assert "PromptGuard:" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "PromptGuard:" in error
+    assert "not recorded yet" not in error  # stopped by the suite itself, not by the missing replies
 
 
 def test_missing_recordings_stop_the_run_without_calling_the_api(tmp_path, capsys):
@@ -271,3 +281,53 @@ def test_the_example_shows_one_of_each(capsys):
     report = capsys.readouterr().out
     assert "1 broke, 2 improved" in report
     assert "written by hand" in report
+
+
+def test_missing_and_unreadable_files_exit_with_2(tmp_path, capsys):
+    assert main(["run", str(tmp_path / "nowhere")]) == 2
+    assert "no suite.yaml" in capsys.readouterr().err
+    folder = write_suite(tmp_path / "suite", prompt=" \n")
+    assert main(["run", str(folder)]) == 2
+    assert "prompt file is empty" in capsys.readouterr().err
+    for name in ("prompt.md", "suite.yaml"):
+        write_suite(folder)
+        (folder / name).write_bytes("Café".encode("cp1252"))
+        assert main(["run", str(folder)]) == 2
+        assert f"{name} is not saved as UTF-8" in capsys.readouterr().err
+
+
+def test_a_damaged_recording_is_explained(tmp_path, capsys):
+    folder = write_suite(tmp_path)
+    record(folder, "yes")
+    suite = load(folder)
+    path_for(folder, suite.request(suite.cases[0])).write_text('{"replies": [{"text": "yes"}]}')
+    assert main(["run", str(folder)]) == 2
+    assert "is damaged" in capsys.readouterr().err
+
+
+def test_output_is_added_to_the_end_of_the_file(tmp_path, capsys):
+    record(write_suite(tmp_path), "yes")
+    output = tmp_path / "summary.md"
+    output.write_text("Earlier step\n", encoding="utf-8")
+    assert main(["run", str(tmp_path), "--output", str(output)]) == 0
+    assert output.read_text(encoding="utf-8") == "Earlier step\n" + capsys.readouterr().out
+
+
+def test_live_without_the_sdk_says_how_to_install_it(tmp_path, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "anthropic", None)
+    assert main(["run", "--live", str(write_suite(tmp_path))]) == 2
+    assert "pip install" in capsys.readouterr().err
+
+
+def test_live_without_a_sign_in_says_how_to_sign_in(tmp_path, capsys):
+    pytest.importorskip("anthropic")
+
+    class SignedOut:
+        @property
+        def messages(self):
+            raise TypeError("Could not resolve authentication method.")
+
+    folder = write_suite(tmp_path)
+    assert main(["run", "--live", str(folder)], client=SignedOut()) == 2
+    assert "No API sign-in was found" in capsys.readouterr().err
+    assert not (folder / "recordings").exists()

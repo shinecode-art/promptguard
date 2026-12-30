@@ -40,6 +40,13 @@ class Suite:
         }
 
 
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise PromptGuardError(f"{path.name} is not saved as UTF-8 text.") from error
+
+
 def _whole_number(data: dict, name: str, default: int) -> int:
     value = data.get(name, default)
     if type(value) is not int or value < 1:
@@ -70,7 +77,7 @@ def _case(data: object, position: int) -> Case:
 def load(folder: Path) -> Suite:
     folder = folder.resolve()
     try:
-        data = yaml.safe_load((folder / "suite.yaml").read_text(encoding="utf-8"))
+        data = yaml.safe_load(_read(folder / "suite.yaml"))
     except FileNotFoundError as error:
         raise PromptGuardError(f"There is no suite.yaml in {folder}.") from error
     except yaml.YAMLError as error:
@@ -84,7 +91,7 @@ def load(folder: Path) -> Suite:
     prompt_path = (folder / _text(data, "prompt", "suite.yaml")).resolve()
     if not prompt_path.is_relative_to(folder) or not prompt_path.is_file():
         raise PromptGuardError("suite.yaml: 'prompt' must name a file inside the suite folder.")
-    prompt = prompt_path.read_text(encoding="utf-8").strip()
+    prompt = _read(prompt_path).strip()
     if not prompt:
         raise PromptGuardError("The prompt file is empty.")
 

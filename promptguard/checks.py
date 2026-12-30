@@ -6,6 +6,17 @@ import re
 from promptguard import PromptGuardError
 
 
+def _same(got: object, want: object) -> bool:
+    """Compares types too, at every level, because 1 == True in Python."""
+    if type(got) is not type(want):
+        return False
+    if isinstance(want, dict):
+        return got.keys() == want.keys() and all(_same(got[key], want[key]) for key in want)
+    if isinstance(want, list):
+        return len(got) == len(want) and all(map(_same, got, want))
+    return got == want
+
+
 def _json_has(reply: str, expected: dict) -> bool:
     try:
         data = json.loads(reply)
@@ -13,8 +24,7 @@ def _json_has(reply: str, expected: dict) -> bool:
         return False
     if not isinstance(data, dict):
         return False
-    # The type is compared too, because 1 == True in Python.
-    return all(key in data and type(data[key]) is type(want) and data[key] == want for key, want in expected.items())
+    return all(key in data and _same(data[key], want) for key, want in expected.items())
 
 
 CHECKS = {
@@ -35,6 +45,12 @@ def validate(check: object, where: str) -> tuple[str, object]:
         raise PromptGuardError(f"{where}: unknown check '{name}'. Use one of: {', '.join(CHECKS)}.")
     if type(want) is not CHECKS[name][0] or want in ("", {}):
         raise PromptGuardError(f"{where}: '{name}' needs a non-empty {CHECKS[name][0].__name__}.")
+    if name == "json_has":
+        try:
+            json.dumps(want)
+        except TypeError as error:
+            # YAML turns 2026-01-01 into a date, which JSON does not have.
+            raise PromptGuardError(f"{where}: 'json_has' has a value that is not JSON. Put dates in quotes.") from error
     if name == "matches":
         try:
             re.compile(want)
